@@ -442,21 +442,115 @@ The USB module was compiled but was not used for the PCI-based runtime validatio
 | Interface TX packets | 0 |
 | Automatic interface shutdown | Successful |
 
-### Endurance testing
+### One-hour endurance test
 
-The one-hour v0.2.5 endurance test is pending result verification.
+| Metric | Result |
+|---|---:|
+| Test date | 2026-12-28 |
+| Duration | 3600 s |
+| Captured packets | 469,281 |
+| Packets received by filter | 469,281 |
+| Kernel capture drops | 0 |
+| Interface RX packet increase | 469,285 |
+| skb_trim warnings | 0 |
+| Incomplete aggregate warnings | 12 |
+| Controlled aggregate rejections | 12 |
+| Invalid HTT RX header warnings | 0 |
+| Failed physical address list processing | 0 |
+| Other monitored kernel warnings | 0 |
+| Recorded recovery events | 0 |
+| Recorded firmware crashes | 0 |
+| Recorded kernel BUG events | 0 |
+| Mean non-idle CPU usage | 0.33% |
+| Maximum non-idle CPU usage | 6.00% |
+| Mean free memory | 3152.7 MiB |
+| Minimum free memory | 3147.2 MiB |
+| Resource measurement samples | 719 |
+| Interface TX packet increase | 0 |
+| Capture exit status | 124 — expected timeout |
+| Test script exit status | 0 |
+| Automatic interface shutdown | Successful |
 
-No endurance result is claimed until the corresponding report has been reviewed.
+### Incomplete aggregate analysis
+
+Twelve incomplete aggregates were reported during the one-hour capture.
+
+Each warning was followed by a corresponding controlled rejection event.
+
+| Announced length | Remaining length | Accounted length |
+|---:|---:|---:|
+| 13644 | 11896 | 1748 |
+| 11835 | 10087 | 1748 |
+| 9012 | 3168 | 5844 |
+| 1951 | 203 | 1748 |
+| 4662 | 866 | 3796 |
+| 10372 | 6576 | 3796 |
+| 11323 | 9575 | 1748 |
+| 14393 | 12645 | 1748 |
+| 15524 | 13776 | 1748 |
+| 9791 | 5995 | 3796 |
+| 12982 | 11234 | 1748 |
+| 8935 | 7187 | 1748 |
+
+Three distinct accounted lengths were observed.
+
+| Accounted length | Occurrences | Consistent buffer representation |
+|---:|---:|---|
+| 1748 bytes | 8 | Initial payload only |
+| 3796 bytes | 3 | Initial payload and one continuation buffer |
+| 5844 bytes | 1 | Initial payload and two continuation buffers |
+
+All three values follow the relationship:
+
+```text
+Accounted length = 1748 + n × 2048
+```
+
+This relationship is consistent with the previously established RX buffer geometry:
+
+- Initial RX buffer size: 2048 bytes.
+- Hardware-specific RX descriptor size: 300 bytes.
+- Initial payload capacity: 1748 bytes.
+- Continuation buffer capacity: 2048 bytes.
+
+These observations provide additional runtime evidence consistent with incomplete multi-buffer reconstruction.
+
+They do not independently establish the exact firmware-side failure mechanism or formally verify all socket buffer invariants.
+
+### Consolidated v0.2.5 results
+
+| Metric | Result |
+|---|---:|
+| Completed capture tests | 3 |
+| Total capture duration | 3930 s |
+| Total captured packets | 534,494 |
+| Total reported kernel capture drops | 0 |
+| Total skb_trim warnings | 0 |
+| Total incomplete aggregate warnings | 12 |
+| Total controlled aggregate rejections | 12 |
+| Recorded recovery events | 0 |
+| Recorded firmware crashes | 0 |
+| Successful automatic interface shutdowns | 3 |
 
 ### Assessment
 
-The initial v0.2.5 tests demonstrated functional reception and successful automated test completion.
+Version v0.2.5 successfully completed the thirty-second, five-minute and one-hour capture tests.
 
-No monitored kernel anomalies were recorded during the reported capture intervals.
+The targeted skb_trim warning did not recur.
 
-Because no incomplete aggregates were observed during these initial tests, the modified rejection path was not demonstrated by those particular captures.
+The incomplete aggregate rejection mechanism was exercised twelve times during the endurance test.
 
-Dedicated error-path validation remains necessary.
+The observed accounted lengths are consistent with incomplete reconstruction involving the initial RX buffer and up to two continuation buffers.
+
+Normal reception continued after the reported rejection events.
+
+No unexpected recovery, firmware crash or kernel BUG was recorded.
+
+These results support the use of v0.2.5 as the current experimental reference version.
+
+They do not establish production readiness, complete error-path coverage or long-duration stability beyond the tested intervals.
+
+A twenty-four-hour endurance test remains planned but is not a prerequisite for publication of the experimental patch set.
 
 ## 15. Consolidated capture results
 
@@ -470,6 +564,7 @@ Dedicated error-path validation remains necessary.
 | v0.2.1 | 3600 s | 287,755 | 0 | 0 |
 | v0.2.5 | 30 s | 2,486 | 0 | 0 |
 | v0.2.5 | 300 s | 62,727 | 0 | 0 |
+| v0.2.5 | 3600 s | 469,281 | 0 | 0 |
 
 These results must not be interpreted as comparative throughput benchmarks.
 
@@ -526,11 +621,10 @@ Recovery events during dedicated fault-injection tests must be evaluated separat
 
 | Decision | Current evidence |
 |---|---|
-| FW-001 | Functional monitor reception demonstrated |
-| RX-001 | Targeted warning absent in subsequent runtime tests |
-| RX-002 | Validity marker exercised during v0.2.1 testing |
-| RX-003 | Corresponding aggregate rejection events observed |
-| RX-004 | Source review, compilation and ordinary capture testing |
+| RX-001 | Targeted warning absent in subsequent runtime tests, including the v0.2.5 endurance test |
+| RX-002 | Validity marker exercised during v0.2.1 and v0.2.5 testing |
+| RX-003 | Corresponding aggregate rejection events observed in v0.2.1 and v0.2.5 |
+| RX-004 | Source review, compilation and runtime observations consistent with incomplete multi-buffer reconstruction |
 | RX-005 | Source review and compilation |
 | RX-006 | Source review and compilation |
 | RX-007 | Source review, compilation and ordinary capture testing |
@@ -547,10 +641,9 @@ Ordinary capture testing does not establish that every newly introduced error br
 |---|---|---|
 | 30-second smoke test | Basic initialization and reception | Completed for v0.2.5 |
 | 5-minute capture | Short-duration stability | Completed for v0.2.5 |
-| 1-hour capture | Extended runtime stability | Pending v0.2.5 result verification |
-| 24-hour capture | Long-duration stability | Planned |
-| Repeated initialization | Module and interface lifecycle | Planned |
-| Incomplete fragment testing | Controlled rejection | Partially demonstrated |
+| 1-hour capture | Extended runtime stability | Completed for v0.2.5 |
+| 24-hour capture | Long-duration stability | Deferred |
+| Incomplete fragment testing | Controlled rejection | Demonstrated during ordinary capture; dedicated fault-injection testing pending |
 | Excess fragment testing | RX-008 validation | Planned |
 | Truncated indication testing | RX-006 and RX-007 validation | Planned |
 | Allocation-failure testing | RX-001 and RX-005 error handling | Planned |
@@ -636,17 +729,26 @@ Only reviewed and appropriately sanitized reports should be included in the publ
 
 ## 22. Conclusion
 
+## 22. Conclusion
+
 The reported experimental results demonstrate that:
 
 - RAW monitor reception was restored on the tested QCA6174 configuration.
 - The targeted skb_trim warnings did not recur during the reported patched-driver tests.
-- The v0.2.1 aggregate rejection mechanism was exercised during prolonged reception.
-- The consolidated v0.2.5 build completed initial smoke and short-duration tests.
+- The aggregate rejection mechanism was exercised during v0.2.1 and v0.2.5 testing.
+- Version v0.2.5 successfully completed thirty-second, five-minute and one-hour capture tests.
+- A total of 534,494 packets were captured using v0.2.5.
+- Twelve incomplete aggregates were detected and rejected during the v0.2.5 endurance test.
+- The observed accounted lengths are consistent with the established RX buffer geometry and incomplete multi-buffer reconstruction.
 - Automated capture and interface shutdown were demonstrated.
 
-The results support continued development and independent technical review.
+Version v0.2.5 is retained as the current experimental reference version.
+
+The results support continued development, reproducibility and independent technical review.
 
 They do not establish complete driver correctness, comprehensive error-path validation, universal hardware compatibility or production readiness.
+
+Longer endurance testing and dedicated fault-injection testing remain future validation objectives.
 
 ## 23. Related documentation
 
