@@ -1,0 +1,390 @@
+--- a/drivers/net/wireless/ath/ath10k/core.h
++++ b/drivers/net/wireless/ath/ath10k/core.h
+@@ -135,6 +135,14 @@
+ 	dma_addr_t paddr;
+ 	struct hlist_node hlist;
+ 	u8 eid;
++	/*
++	 * ATH10K MONITOR RX FIX - RX-002
++	 *
++	 * Driver-private marker for incomplete RX reconstruction.
++	 * Valid only while ath10k owns the RX control buffer.
++	 * Check before mac80211 RX status overwrites skb->cb.
++	 */
++	bool rx_invalid;
+ };
+ 
+ static inline struct ath10k_skb_cb *ATH10K_SKB_CB(struct sk_buff *skb)
+--- a/drivers/net/wireless/ath/ath10k/htt_rx.c
++++ b/drivers/net/wireless/ath/ath10k/htt_rx.c
+@@ -186,6 +186,13 @@
+ 
+ 		rxcb = ATH10K_SKB_RXCB(skb);
+ 		rxcb->paddr = paddr;
++		/*
++		 * ATH10K MONITOR RX FIX - RX-002
++		 *
++		 * Initialize the validity marker for each new RX buffer.
++		 * Do not inherit stale state from the socket buffer.
++		 */
++		rxcb->rx_invalid = false;
+ 		htt->rx_ring.netbufs_ring[idx] = skb;
+ 		ath10k_htt_set_paddrs_ring(htt, paddr, idx);
+ 		htt->rx_ring.fill_cnt++;
+@@ -500,7 +507,8 @@
+ 
+ static int ath10k_htt_rx_handle_amsdu_mon_32(struct ath10k_htt *htt,
+ 					     struct sk_buff *msdu,
+-					     struct htt_rx_in_ord_msdu_desc **msdu_desc)
++					     struct htt_rx_in_ord_msdu_desc **msdu_desc,
++				     const struct htt_rx_in_ord_msdu_desc *desc_end)
+ {
+ 	struct ath10k *ar = htt->ar;
+ 	struct ath10k_hw_params *hw = &ar->hw_params;
+@@ -523,6 +531,16 @@
+ 	last_frag = ind_desc->reserved;
+ 	if (last_frag) {
+ 		if (amsdu_len) {
++			/*
++			 * ATH10K MONITOR RX FIX - RX-002
++			 *
++			 * The last-fragment indication arrived before all
++			 * announced payload bytes were represented.
++			 *
++			 * Mark the buffer invalid while preserving normal
++			 * descriptor traversal and aggregate extraction.
++			 */
++			ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
+ 			ath10k_warn(ar, "invalid amsdu len %u, left %d",
+ 				    __le16_to_cpu(ind_desc->msdu_len),
+ 				    amsdu_len);
+@@ -530,6 +548,17 @@
+ 		return 0;
+ 	}
+ 
++	/*
++	 * ATH10K MONITOR RX FIX - RX-006
++	 *
++	 * Check that another complete descriptor exists
++	 * before advancing the continuation descriptor.
++	 *
++	 * The bound is derived from the received HTT
++	 * message length, not solely from msdu_count.
++	 */
++	if (ind_desc + 1 >= desc_end)
++		return -EINVAL;
+ 	ind_desc++;
+ 	paddr = __le32_to_cpu(ind_desc->msdu_paddr);
+ 	frag_buf = ath10k_htt_rx_pop_paddr(htt, paddr);
+@@ -538,13 +567,49 @@
+ 		return -ENOENT;
+ 	}
+ 
++	/*
++	 * ATH10K MONITOR RX FIX - RX-008
++	 *
++	 * A continuation descriptor remains after all
++	 * announced payload bytes have been accounted for.
++	 *
++	 * Mark the aggregate invalid while consuming the
++	 * descriptor through the existing ownership path.
++	 */
++	if (!amsdu_len)
++		ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
+ 	skb_put(frag_buf, min(amsdu_len, HTT_RX_BUF_SIZE));
+-	ath10k_htt_append_frag_list(msdu, frag_buf, amsdu_len);
++	/*
++	 * ATH10K MONITOR RX FIX - RX-004
++	 *
++	 * Account only for payload actually attached to
++	 * the parent socket buffer.
++	 *
++	 * The announced remaining length may exceed the
++	 * available continuation data if reconstruction
++	 * terminates early.
++	 *
++	 * Keep len and data_len consistent with the attached
++	 * fragment list, including intermediate states.
++	 */
++	frag_buf->next = NULL;
++	ath10k_htt_append_frag_list(msdu, frag_buf, frag_buf->len);
+ 
+ 	amsdu_len -= frag_buf->len;
+ 	prev_frag_buf = frag_buf;
+ 	last_frag = ind_desc->reserved;
+ 	while (!last_frag) {
++		/*
++		 * ATH10K MONITOR RX FIX - RX-006
++		 *
++		 * Check that another complete descriptor exists
++		 * before advancing the continuation descriptor.
++		 *
++		 * The bound is derived from the received HTT
++		 * message length, not solely from msdu_count.
++		 */
++		if (ind_desc + 1 >= desc_end)
++			return -EINVAL;
+ 		ind_desc++;
+ 		paddr = __le32_to_cpu(ind_desc->msdu_paddr);
+ 		frag_buf = ath10k_htt_rx_pop_paddr(htt, paddr);
+@@ -555,15 +620,48 @@
+ 			return -ENOENT;
+ 		}
+ 
++		/*
++		 * ATH10K MONITOR RX FIX - RX-008
++		 *
++		 * A continuation descriptor remains after all
++		 * announced payload bytes have been accounted for.
++		 *
++		 * Mark the aggregate invalid while consuming the
++		 * descriptor through the existing ownership path.
++		 */
++		if (!amsdu_len)
++			ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
+ 		skb_put(frag_buf, min(amsdu_len, HTT_RX_BUF_SIZE));
+ 		last_frag = ind_desc->reserved;
+ 		amsdu_len -= frag_buf->len;
+ 
++		frag_buf->next = NULL;
+ 		prev_frag_buf->next = frag_buf;
++		/*
++		 * ATH10K MONITOR RX FIX - RX-004 / MEM-001
++		 *
++		 * Extend logical lengths by the newly attached
++		 * fragment, not by the announced remaining length.
++		 *
++		 * No additional truesize adjustment is introduced.
++		 * Memory accounting requires separate validation.
++		 */
++		msdu->len += frag_buf->len;
++		msdu->data_len += frag_buf->len;
+ 		prev_frag_buf = frag_buf;
+ 	}
+ 
++	/*
++	 * ATH10K MONITOR RX FIX - RX-002
++	 *
++	 * Continuation reconstruction ended with
++	 * announced payload bytes still missing.
++	 *
++	 * Reject the aggregate after extraction rather
++	 * than passing incomplete data to undecapsulation.
++	 */
+ 	if (amsdu_len) {
++		ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
+ 		ath10k_warn(ar, "invalid amsdu len %u, left %d",
+ 			    __le16_to_cpu(ind_desc->msdu_len), amsdu_len);
+ 	}
+@@ -653,11 +751,14 @@
+ 
+ static int ath10k_htt_rx_pop_paddr32_list(struct ath10k_htt *htt,
+ 					  struct htt_rx_in_ord_ind *ev,
+-					  struct sk_buff_head *list)
++					  struct sk_buff_head *list,
++				      unsigned int desc_count)
+ {
+ 	struct ath10k *ar = htt->ar;
+ 	struct ath10k_hw_params *hw = &ar->hw_params;
+ 	struct htt_rx_in_ord_msdu_desc *msdu_desc = ev->msdu_descs32;
++	const struct htt_rx_in_ord_msdu_desc *desc_end =
++		msdu_desc + desc_count;
+ 	struct htt_rx_desc *rxd;
+ 	struct rx_attention *rxd_attention;
+ 	struct sk_buff *msdu;
+@@ -671,6 +772,20 @@
+ 	is_offload = !!(ev->info & HTT_RX_IN_ORD_IND_INFO_OFFLOAD_MASK);
+ 
+ 	while (msdu_count--) {
++		/*
++		 * ATH10K MONITOR RX FIX - RX-006
++		 *
++		 * Validate the descriptor cursor before reading
++		 * the physical address of the next MSDU.
++		 *
++		 * Continuation descriptors may already have advanced
++		 * the cursor beyond the logical MSDU count.
++		 */
++		if (msdu_desc >= desc_end) {
++			__skb_queue_purge(list);
++			return -EINVAL;
++		}
++
+ 		paddr = __le32_to_cpu(msdu_desc->msdu_paddr);
+ 
+ 		msdu = ath10k_htt_rx_pop_paddr(htt, paddr);
+@@ -681,8 +796,18 @@
+ 
+ 		if (!is_offload && ar->monitor_arvif) {
+ 			ret = ath10k_htt_rx_handle_amsdu_mon_32(htt, msdu,
+-								&msdu_desc);
++								&msdu_desc, desc_end);
+ 			if (ret) {
++				/*
++				 * ATH10K MONITOR RX FIX - RX-005
++				 *
++				 * The current MSDU has been removed from the RX
++				 * ring but has not yet been queued in list.
++				 *
++				 * Release it and its attached fragments explicitly.
++				 * Purging list alone would not release this object.
++				 */
++				dev_kfree_skb_any(msdu);
+ 				__skb_queue_purge(list);
+ 				return ret;
+ 			}
+@@ -2084,6 +2209,27 @@
+ 		    enctype == HTT_RX_MPDU_ENCRYPT_TKIP_WPA)
+ 			status->flag &= ~RX_FLAG_MMIC_STRIPPED;
+ 
++		/*
++		 * ATH10K MONITOR RX FIX - RX-001
++		 *
++		 * Undecapsulation contains operations that expect
++		 * linear socket buffers, including RAW FCS trimming.
++		 *
++		 * Linearize nonlinear buffers before undecapsulation.
++		 * If allocation fails, unlink and release this MSDU.
++		 *
++		 * This is a defensive measure, not a substitute for
++		 * correct fragment accounting or length validation.
++		 * The guard is not restricted to monitor mode.
++		 */
++		if (skb_is_nonlinear(msdu) && skb_linearize(msdu)) {
++			temp = msdu->prev;
++			__skb_unlink(msdu, amsdu);
++			dev_kfree_skb_any(msdu);
++			msdu = temp;
++			continue;
++		}
++
+ 		ath10k_htt_rx_h_undecap(ar, msdu, status, first_hdr, enctype,
+ 					is_decrypted);
+ 
+@@ -3256,6 +3402,26 @@
+ 	}
+ }
+ 
++/*
++ * ATH10K MONITOR RX FIX - RX-003
++ *
++ * Inspect driver-private validity markers after
++ * aggregate extraction and before RX status delivery.
++ *
++ * One invalid MSDU invalidates the extracted aggregate.
++ */
++static bool ath10k_monitor_rx_invalid(struct sk_buff_head *amsdu)
++{
++	struct sk_buff *msdu;
++
++	skb_queue_walk(amsdu, msdu) {
++		if (ATH10K_SKB_RXCB(msdu)->rx_invalid)
++			return true;
++	}
++
++	return false;
++}
++
+ static int ath10k_htt_rx_in_ord_ind(struct ath10k *ar, struct sk_buff *skb)
+ {
+ 	struct ath10k_htt *htt = &ar->htt;
+@@ -3276,6 +3442,24 @@
+ 	if (htt->rx_confused)
+ 		return -EIO;
+ 
++	/*
++	 * ATH10K MONITOR RX FIX - RX-007
++	 *
++	 * Require a complete linear in-order HTT header
++	 * before pulling headers or reading their fields.
++	 *
++	 * An unusable indication may compromise RX ring
++	 * synchronization. Request existing driver recovery.
++	 */
++	if (skb_is_nonlinear(skb) ||
++	    skb_headlen(skb) < sizeof(resp->hdr) +
++	    sizeof(resp->rx_in_ord_ind)) {
++		ath10k_warn(ar, "monitor rx: invalid HTT RX header\n");
++		htt->rx_confused = true;
++		ath10k_core_start_recovery(ar);
++		return -EIO;
++	}
++
+ 	skb_pull(skb, sizeof(resp->hdr));
+ 	skb_pull(skb, sizeof(resp->rx_in_ord_ind));
+ 
+@@ -3293,6 +3477,21 @@
+ 
+ 	if (skb->len < msdu_count * sizeof(*resp->rx_in_ord_ind.msdu_descs32)) {
+ 		ath10k_warn(ar, "dropping invalid in order rx indication\n");
++		/*
++		 * ATH10K MONITOR RX FIX - RX-009
++		 *
++		 * A truncated 32-bit indication may leave RX
++		 * ring ownership inconsistent with firmware state.
++		 *
++		 * Stop normal processing and request the existing
++		 * recovery mechanism instead of silently continuing.
++		 * The existing 64-bit behavior is preserved here.
++		 */
++		if (!ar->hw_params.target_64bit) {
++			htt->rx_confused = true;
++			ath10k_core_start_recovery(ar);
++			return -EIO;
++		}
+ 		return -EINVAL;
+ 	}
+ 
+@@ -3305,7 +3504,8 @@
+ 						     &list);
+ 	else
+ 		ret = ath10k_htt_rx_pop_paddr32_list(htt, &resp->rx_in_ord_ind,
+-						     &list);
++						     &list,
++						skb->len / sizeof(*resp->rx_in_ord_ind.msdu_descs32));
+ 
+ 	if (ret < 0) {
+ 		ath10k_warn(ar, "failed to pop paddr list: %d\n", ret);
+@@ -3325,6 +3525,23 @@
+ 		ret = ath10k_htt_rx_extract_amsdu(&ar->hw_params, &list, &amsdu);
+ 		switch (ret) {
+ 		case 0:
++			/*
++			 * ATH10K MONITOR RX FIX - RX-003
++			 *
++			 * Discard marked aggregates in the targeted
++			 * 32-bit non-offloaded monitor receive path.
++			 *
++			 * Do not pass incomplete data to undecapsulation.
++			 * The impact of skipping PPDU processing remains
++			 * subject to dedicated validation.
++			 */
++			if (!offload && ar->monitor_arvif &&
++			    !ar->hw_params.target_64bit &&
++			    ath10k_monitor_rx_invalid(&amsdu)) {
++				ath10k_warn(ar, "monitor rx: dropping incomplete amsdu\n");
++				__skb_queue_purge(&amsdu);
++				break;
++			}
+ 			/* Note: The in-order indication may report interleaved
+ 			 * frames from different PPDUs meaning reported rx rate
+ 			 * to mac80211 isn't accurate/reliable. It's still
+@@ -4077,6 +4294,18 @@
+ 	struct htt_resp *resp = (struct htt_resp *)skb->data;
+ 	enum htt_t2h_msg_type type;
+ 
++	/*
++	 * ATH10K MONITOR RX FIX - RX-007
++	 *
++	 * Ensure the generic HTT header is present in
++	 * linear data before accessing its message type.
++	 *
++	 * This guard applies to the generic HTT dispatcher,
++	 * not only to monitor-mode RX indications.
++	 */
++	if (skb_headlen(skb) < sizeof(resp->hdr))
++		return true;
++
+ 	/* confirm alignment */
+ 	if (!IS_ALIGNED((unsigned long)skb->data, 4))
+ 		ath10k_warn(ar, "unaligned htt message, expect trouble\n");

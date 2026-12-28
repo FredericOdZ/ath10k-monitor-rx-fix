@@ -4,7 +4,8 @@
 
 **Hardware:** Qualcomm Atheros QCA6174 hw3.2  
 **Driver:** Linux ath10k  
-**Experimental reference version:** v0.2.5  
+**Endurance reference version:** v0.2.5  
+**Source distribution:** v0.2.8 (v0.2.7 driver sources)  
 **Last updated:** 2026-12-28  
 **Status:** Experimental investigation and defensive driver modifications
 
@@ -1987,7 +1988,7 @@ Longer-duration stability remains unverified.
 
 ## 30. Current development status
 
-Version v0.2.5 is retained as the current experimental reference version.
+Version v0.2.5 remains the endurance-test reference version.
 
 The immediate development objectives are:
 
@@ -1999,11 +2000,7 @@ The immediate development objectives are:
 - Preserve upstream copyright and licensing information.
 - Perform non-regression validation following documentation and repository preparation.
 
-A subsequent documentation-focused revision is intended to improve source readability without introducing new receive-path behavior.
-
-Any later changes to identifiers, diagnostic messages or executable source must be identified separately from documentation-only changes.
-
-The experimental reference version remains unchanged until those revisions have been compiled and validated.
+Subsequent revisions completed the source annotations (v0.2.6), neutralized helper and diagnostic names (v0.2.7), and prepared the cumulative source distribution (v0.2.8). Short regression tests passed for v0.2.6 and v0.2.7; v0.2.8 was independently reconstructed and compiled but not separately loaded. See [build reproducibility](REPRODUCIBILITY.md) and [changelog](../CHANGELOG.md).
 
 ---
 
@@ -2044,7 +2041,7 @@ Progressive source analysis identified additional robustness concerns involving 
 
 The experimental modifications were developed incrementally and consolidated into version v0.2.5.
 
-Across the reported patched-driver tests, 1,152,618 packets were captured without recurrence of the targeted skb_trim warning.
+Across the reported patched-driver tests through v0.2.5, 1,152,618 packets were captured without recurrence of the targeted skb_trim warning.
 
 Version v0.2.5 accounted for 534,494 of those packets across three completed capture tests.
 
@@ -2066,7 +2063,7 @@ They do not establish complete driver correctness, universal hardware compatibil
 
 The internal firmware-side root cause remains unresolved.
 
-Version v0.2.5 is retained as the current experimental reference version.
+Version v0.2.5 remains the endurance-test reference version. Later short regressions and source reconstruction are recorded in [validation](VALIDATION.md) and [reproducibility](REPRODUCIBILITY.md).
 
 ---
 

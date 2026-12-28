@@ -1,8 +1,10 @@
 # ATH10K Monitor RX Fix
 
-Experimental Linux ath10k driver patches for reliable raw monitor-mode reception on Qualcomm Atheros QCA6174 hardware.
+Experimental Linux ath10k driver patches for raw monitor-mode reception and RX robustness on Qualcomm Atheros QCA6174 hardware.
 
-**Status: Experimental — validation in progress.**
+**Status: Experimental — v0.2.8 source distribution; v0.2.7 short runtime regression and v0.2.5 one-hour endurance evidence.**
+
+Start with the [cumulative source patch](patches/linux-6.12.122/ath10k-monitor-rx-fix.patch), [build and temporary loading instructions](docs/BUILD_AND_INSTALL.md), [rollback procedure](docs/ROLLBACK.md), and [known limitations](docs/KNOWN_LIMITATIONS.md).
 
 ## Overview
 
@@ -26,7 +28,7 @@ This project documents the investigation and provides defensive driver-side patc
 | PCI device ID | 168c:003e |
 | PCI subsystem ID | 168c:3361 |
 | Operating system | Debian 13 |
-| Linux kernel | 6.12.122 |
+| Linux kernel | 6.12.122+deb13-amd64 |
 | Driver | ath10k_pci |
 | Firmware API | 6 |
 | HTT descriptor path | 32-bit |
@@ -86,7 +88,7 @@ invalid amsdu len 3601, left 1853
 invalid amsdu len 11530, left 9782
 ```
 
-The difference between the reported length and remaining length was consistently 1748 bytes in the targeted observations.
+In these three examples, the difference between announced and remaining length is 1748 bytes. Later endurance observations also included 3796 and 5844 bytes (1748 plus one or two 2048-byte continuation buffers).
 
 This corresponds to the usable payload capacity of the first RX buffer in the tested configuration:
 
@@ -112,7 +114,7 @@ This relationship provides a useful diagnostic observation but does not establis
 | RX-008 | Detection of excess fragments |
 | RX-009 | Driver recovery for selected malformed RX indications |
 
-Each modification is associated with a permanent technical identifier. Detailed source-code annotations are being prepared.
+Each modification is associated with a permanent technical identifier. The cumulative patch includes inline `ATH10K MONITOR RX FIX` annotations and stable decision identifiers.
 
 The patches are primarily intended to improve robustness of the tested 32-bit HTT monitor RX path.
 
@@ -128,10 +130,18 @@ All captures listed below were performed at 5500 MHz using HT20 monitor-mode rec
 | v0.2.1 | 1 hour | 287,755 | 0 | 0 |
 | v0.2.5 | 30 sec | 2,486 | 0 | 0 |
 | v0.2.5 | 5 min | 62,727 | 0 | 0 |
+| v0.2.5 | 1 hour | 469,281 | 0 | 0 |
+| v0.2.6 | 5 min | 25,541 | 0 | 0 |
+| v0.2.7 | 5 min | 22,416 | 0 | 0 |
+| v0.2.7 (public harness smoke test) | 30 sec | 2,090 | 0 | 0 |
 
 During the one-hour v0.2.1 test, three incomplete aggregates were detected and rejected through the newly introduced validation path.
 
 The five-minute v0.2.5 test reported no monitored kernel anomalies, driver recovery events or firmware crashes.
+
+The v0.2.5 one-hour test recorded 12 incomplete aggregate diagnostics followed by 12 corresponding controlled-discard diagnostics, with no monitored `skb_trim`, crash or recovery events. The later v0.2.6 and v0.2.7 tests were short regression tests, not new endurance tests.
+
+v0.2.8 packages the v0.2.7 sources as a cumulative patch against the exact Debian source archive. Forward and reverse source reconstruction, independent compilation of three modules, and 7,698 selected executable relocation checks succeeded. Complete ELF identity was not established; the independently rebuilt v0.2.8 modules were not loaded separately. See [reproducibility](docs/REPRODUCIBILITY.md) and [public harness validation](tests/PUBLIC_HARNESS_VALIDATION.md).
 
 These results represent experimental observations rather than controlled performance benchmarks.
 
@@ -172,21 +182,24 @@ This project does not claim to:
 
 ## Documentation
 
-The following technical documentation is being prepared:
+The following documentation accompanies the source patch:
 
 | Document | Description |
 |---|---|
-| `docs/FIRMWARE_COMPATIBILITY.md` | Firmware selection and compatibility |
-| `docs/INVESTIGATION.md` | Technical investigation history |
-| `docs/DESIGN_DECISIONS.md` | Rationale behind each modification |
-| `docs/RX_ARCHITECTURE.md` | RX processing architecture |
-| `docs/ROOT_CAUSE_ANALYSIS.md` | Analysis of observed failure mechanisms |
-| `docs/BUILD_AND_INSTALL.md` | Compilation and installation instructions |
-| `docs/ROLLBACK.md` | Original driver restoration procedure |
-| `docs/VALIDATION.md` | Experimental validation results |
-| `docs/KNOWN_LIMITATIONS.md` | Remaining limitations and open questions |
-| `CHANGELOG.md` | Version history |
-| `AGENTS.md` | Technical maintenance guidelines |
+| [docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md) | Firmware selection and compatibility |
+| [docs/INVESTIGATION.md](docs/INVESTIGATION.md) | Technical investigation history |
+| [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) | Rationale behind each modification |
+| [docs/RX_ARCHITECTURE.md](docs/RX_ARCHITECTURE.md) | RX processing architecture |
+| [docs/ROOT_CAUSE_ANALYSIS.md](docs/ROOT_CAUSE_ANALYSIS.md) | Analysis of observed failure mechanisms |
+| [docs/BUILD_AND_INSTALL.md](docs/BUILD_AND_INSTALL.md) | Compilation and installation instructions |
+| [docs/ROLLBACK.md](docs/ROLLBACK.md) | Original driver restoration procedure |
+| [docs/VALIDATION.md](docs/VALIDATION.md) | Experimental validation results |
+| [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) | Remaining limitations and open questions |
+| [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Independent source reconstruction and compilation |
+| [docs/SOURCE_PROVENANCE.md](docs/SOURCE_PROVENANCE.md) | Exact source checksums |
+| [tests/PUBLIC_HARNESS_VALIDATION.md](tests/PUBLIC_HARNESS_VALIDATION.md) | Sanitized public harness validation |
+| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [AGENTS.md](AGENTS.md) | Technical maintenance guidelines |
 
 ## Development roadmap
 
@@ -202,9 +215,11 @@ The following technical documentation is being prepared:
 - [x] Develop a reproducible validation harness.
 - [x] Consolidate experimental patches into v0.2.5.
 - [ ] Complete extended endurance testing.
-- [ ] Complete source-code documentation.
-- [ ] Publish individual and cumulative patches.
-- [ ] Publish reproducible build instructions.
+- [x] Add source-code annotations and stable identifiers.
+- [x] Prepare cumulative source patch.
+- [ ] Prepare separately reviewable upstream-oriented patches.
+- [x] Document build, rollback and source reconstruction.
+- [x] Validate the public test harness on a nominal 30-second test.
 - [ ] Perform malformed-input testing.
 - [ ] Validate driver recovery paths.
 - [ ] Review PPDU state handling.
@@ -229,7 +244,7 @@ The original upstream Linux kernel and linux-firmware projects remain the author
 
 Original Linux source copyright notices and applicable licenses are retained.
 
-Modifications to existing Linux source files remain subject to the applicable source-file licensing terms.
+Original project code contributions use ISC; original documentation uses CC BY 4.0. Upstream code excerpts and third-party material retain their applicable licenses. See [LICENSE.md](LICENSE.md).
 
 Firmware binaries are not distributed by this repository.
 
