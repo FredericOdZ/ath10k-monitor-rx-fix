@@ -954,7 +954,7 @@ The one-hour capture completed without recurrence of the targeted skb_trim warni
 
 These results strengthen the experimental justification for accurate fragment accounting and controlled aggregate rejection.
 
-Version v0.2.5 is retained as the current experimental reference version.
+Version v0.2.5 remains the endurance-test reference; the v0.2.8 source distribution contains the short-regression-tested v0.2.7 sources. The underlying firmware-side cause remains unconfirmed. See [reproducibility](REPRODUCIBILITY.md).
 
 The available evidence supports continued development and independent technical review.
 

@@ -546,7 +546,7 @@ Normal reception continued after the reported rejection events.
 
 No unexpected recovery, firmware crash or kernel BUG was recorded.
 
-These results support the use of v0.2.5 as the current experimental reference version.
+These results establish v0.2.5 as the endurance-test reference version.
 
 They do not establish production readiness, complete error-path coverage or long-duration stability beyond the tested intervals.
 
@@ -565,12 +565,24 @@ A twenty-four-hour endurance test remains planned but is not a prerequisite for 
 | v0.2.5 | 30 s | 2,486 | 0 | 0 |
 | v0.2.5 | 300 s | 62,727 | 0 | 0 |
 | v0.2.5 | 3600 s | 469,281 | 0 | 0 |
+| v0.2.6 | 300 s | 25,541 | 0 | 0 |
+| v0.2.7 | 300 s | 22,416 | 0 | 0 |
+| v0.2.7 (public harness) | 30 s | 2,090 | 0 | 0 |
 
 These results must not be interpreted as comparative throughput benchmarks.
 
 The wireless traffic conditions were uncontrolled.
 
 Higher captured packet counts do not independently establish improved driver performance or reception sensitivity.
+
+### Later revision validation
+
+- v0.2.6: source annotations; 300-second regression with no monitored anomalies.
+- v0.2.7: neutral helper and diagnostic names; 300-second regression with no monitored anomalies.
+- v0.2.8: source distribution of v0.2.7; independent reconstruction and compilation, not a separately loaded runtime build. See [reproducibility](REPRODUCIBILITY.md).
+- Public harness: 30-second nominal test on v0.2.7, with ShellCheck and report verification. See [sanitized report](../tests/PUBLIC_HARNESS_VALIDATION.md).
+
+The 24-hour endurance test and direct error-path testing remain deferred. A collection status of zero is not proof of driver correctness or RF reception completeness.
 
 ## 16. Resource measurement methodology
 
@@ -729,8 +741,6 @@ Only reviewed and appropriately sanitized reports should be included in the publ
 
 ## 22. Conclusion
 
-## 22. Conclusion
-
 The reported experimental results demonstrate that:
 
 - RAW monitor reception was restored on the tested QCA6174 configuration.
@@ -742,7 +752,7 @@ The reported experimental results demonstrate that:
 - The observed accounted lengths are consistent with the established RX buffer geometry and incomplete multi-buffer reconstruction.
 - Automated capture and interface shutdown were demonstrated.
 
-Version v0.2.5 is retained as the current experimental reference version.
+Version v0.2.5 remains the endurance-test reference; v0.2.7 is the later short-regression reference and v0.2.8 distributes its source patch.
 
 The results support continued development, reproducibility and independent technical review.
 

@@ -767,7 +767,7 @@ Part of the ATH10K Monitor RX Fix experimental patch set.
 
 ## Consolidated design decision validation status
 
-Experimental reference version: v0.2.5.
+Endurance reference version: v0.2.5. The v0.2.8 distribution contains the v0.2.7 driver sources, including the stable source annotations.
 
 | Decision | Subject | Current validation status |
 |---|---|---|
@@ -801,4 +801,4 @@ The current experimental results support continued development and independent t
 
 They do not establish complete driver correctness or production readiness.
 
-Version v0.2.5 remains the experimental reference version.
+Version v0.2.5 remains the endurance-test reference; later short regression and reconstruction evidence is recorded in [validation](VALIDATION.md) and [reproducibility](REPRODUCIBILITY.md).
