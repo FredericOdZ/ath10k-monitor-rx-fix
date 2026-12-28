@@ -110,7 +110,7 @@ https://kernel.googlesource.com/pub/scm/linux/kernel/git/srini/linux-firmware/+/
 
 The source returns the firmware file encoded in Base64.
 
-The firmware binary was used without modification.
+**The firmware binary was used without modification.**
 
 ### Download and integrity verification
 
@@ -158,7 +158,7 @@ modprobe ath10k_core frame_mode=0 cryptmode=0
 modprobe ath10k_pci
 ```
 
-These commands assume that the relevant modules are not already loaded.
+These commands assume that the relevant modules are not already loaded and that the required firmware has been installed.
 
 | Parameter | Value | Meaning |
 |---|---:|---|
@@ -196,7 +196,7 @@ These observations do not establish complete reception of every frame type, modu
 
 ## 10. Firmware selection decision
 
-Decision identifier: FW-001.
+**Decision identifier: FW-001.**
 
 The historical c2-00057 firmware was selected because it exposed RAW-mode support and restored functional monitor reception on the tested hardware.
 
@@ -204,7 +204,9 @@ The firmware selection resolved the initial absence of captured packets.
 
 However, subsequent testing exposed RX buffer handling issues within the driver, including skb_trim warnings and incomplete A-MSDU aggregates.
 
-These issues motivated the driver-side patch set described in DESIGN_DECISIONS.md.
+These issues motivated the driver-side patch set described in [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md).
+
+The investigation history is documented in [INVESTIGATION.md](INVESTIGATION.md).
 
 ## 11. Regulatory and security limitations
 
@@ -218,6 +220,8 @@ The historical firmware has not undergone a security audit.
 
 Its age and unknown internal behavior must be considered before deployment.
 
+Users should retain a verified backup of their original firmware and maintain a reliable rollback procedure.
+
 ## 12. Redistribution
 
 This repository does not distribute Qualcomm firmware binaries.
@@ -225,3 +229,13 @@ This repository does not distribute Qualcomm firmware binaries.
 The firmware remains subject to its original licensing and redistribution conditions.
 
 No modification of Qualcomm firmware code is claimed by this project.
+
+## 13. References
+
+- [Linux firmware repository](https://gitlab.com/kernel-firmware/linux-firmware)
+- [Historical firmware source — 20190416](https://kernel.googlesource.com/pub/scm/linux/kernel/git/srini/linux-firmware/+/refs/tags/20190416/ath10k/QCA6174/hw3.0/)
+- [Linux ath10k driver documentation](https://wireless.docs.kernel.org/en/latest/en/users/drivers/ath10k.html)
+
+---
+
+Part of the ATH10K Monitor RX Fix experimental patch set.
