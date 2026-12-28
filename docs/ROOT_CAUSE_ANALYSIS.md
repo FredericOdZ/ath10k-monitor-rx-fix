@@ -222,6 +222,7 @@ The check is placed before generic undecapsulation, so its scope extends beyond 
 | v0.1 | 1 hour | 255,639 | 0 |
 | v0.2.1 | 1 hour | 287,755 | 0 |
 | v0.2.5 | 5 minutes | 62,727 | 0 |
+| v0.2.5 | 1 hour | 469,281 | 0 |
 
 No recurrence of the targeted warning was observed during these tests.
 
@@ -323,6 +324,142 @@ It does not establish whether the underlying cause is:
 - Another condition not yet identified.
 
 **Classification: Supported hypothesis for the underlying mechanism.**
+
+### 7.5 Additional evidence from v0.2.5 endurance testing
+
+The one-hour v0.2.5 endurance test performed on 2026-12-28 provided additional evidence concerning incomplete receive aggregate reconstruction.
+
+During this test, 469,281 packets were captured and twelve incomplete aggregates were reported.
+
+Each incomplete aggregate warning was followed by a corresponding controlled rejection event.
+
+Unlike earlier tests, the difference between the announced length and the remaining length was not always limited to 1748 bytes.
+
+Three distinct values were observed:
+
+| Announced length | Remaining length | Accounted length |
+|---:|---:|---:|
+| 13644 | 11896 | 1748 |
+| 11835 | 10087 | 1748 |
+| 9012 | 3168 | 5844 |
+| 1951 | 203 | 1748 |
+| 4662 | 866 | 3796 |
+| 10372 | 6576 | 3796 |
+| 11323 | 9575 | 1748 |
+| 14393 | 12645 | 1748 |
+| 15524 | 13776 | 1748 |
+| 9791 | 5995 | 3796 |
+| 12982 | 11234 | 1748 |
+| 8935 | 7187 | 1748 |
+
+**Classification: Observed.**
+
+### 7.6 Multi-buffer reconstruction geometry
+
+The observed accounted lengths correspond to the following relationship:
+
+```text id="0w2t0h"
+L = (HTT_RX_BUF_SIZE - RX_DESC_SIZE) + n * HTT_RX_BUF_SIZE
+
+L = 1748 + n * 2048
+```
+
+Where:
+
+- L is the difference between the announced length and the remaining length.
+- RX_DESC_SIZE is 300 bytes for the tested hardware configuration.
+- HTT_RX_BUF_SIZE is 2048 bytes.
+- n represents the inferred number of full continuation buffers accounted for during reconstruction.
+
+| Accounted length | Inferred continuation buffers | Occurrences |
+|---:|---:|---:|
+| 1748 | 0 | 8 |
+| 3796 | 1 | 3 |
+| 5844 | 2 | 1 |
+
+Conceptual representation:
+
+```text id="pp5d4n"
+Case A: 1748 bytes
+
++------------+----------------------+
+| Descriptor | Initial payload      |
+| 300 bytes  | 1748 bytes           |
++------------+----------------------+
+
+Case B: 3796 bytes
+
++------------+----------------------+----------------------+
+| Descriptor | Initial payload      | Continuation buffer  |
+| 300 bytes  | 1748 bytes           | 2048 bytes           |
++------------+----------------------+----------------------+
+
+Case C: 5844 bytes
+
++------------+----------------------+----------------------+----------------------+
+| Descriptor | Initial payload      | Continuation buffer  | Continuation buffer  |
+| 300 bytes  | 1748 bytes           | 2048 bytes           | 2048 bytes           |
++------------+----------------------+----------------------+----------------------+
+```
+
+The numerical relationship is consistent with the buffer capacities and length-subtraction operations identified in the 32-bit monitor reconstruction function.
+
+The additional values strengthen the interpretation that incomplete aggregates can occur after one or more continuation buffers have been processed.
+
+**Classification: Source-supported interpretation of observed runtime data.**
+
+### 7.7 Implications for fragment accounting
+
+The additional observations are particularly relevant to RX-004.
+
+The original reconstruction implementation accounted for the announced continuation length when attaching the first continuation buffer.
+
+The modified implementation accounts for each attached fragment according to its actual length.
+
+The v0.2.5 endurance results provide runtime evidence consistent with incomplete reconstruction involving multiple buffers.
+
+This strengthens the justification for maintaining accurate parent socket buffer metadata throughout reconstruction, including when the aggregate cannot be completed.
+
+However, the recorded warnings do not independently verify the values of skb len, data_len or truesize at each reconstruction stage.
+
+Dedicated instrumentation remains necessary to verify those invariants directly.
+
+### 7.8 Observed rejection behavior
+
+All twelve incomplete aggregate warnings were followed by corresponding controlled rejection events.
+
+During the same one-hour capture, the monitored kernel log contained:
+
+| Event | Count |
+|---|---:|
+| Incomplete aggregate warnings | 12 |
+| Controlled aggregate rejections | 12 |
+| skb_trim warnings | 0 |
+| Invalid HTT RX header warnings | 0 |
+| Failed physical address list processing | 0 |
+| Unexpected recovery events | 0 |
+| Firmware crashes | 0 |
+| Kernel BUG events | 0 |
+
+The capture completed normally and the monitor interface was successfully disabled.
+
+These observations support the effectiveness of the combined defensive handling under the tested conditions.
+
+They do not establish that every malformed receive indication is handled correctly.
+
+### 7.9 Updated interpretation
+
+Earlier runtime observations primarily supported the existence of incomplete aggregates involving the initial RX buffer.
+
+The v0.2.5 endurance test extends the available evidence to incomplete reconstruction consistent with additional continuation buffers.
+
+The resulting failure model must therefore account for incomplete termination at multiple stages of aggregate reconstruction.
+
+The underlying firmware-side cause remains unresolved.
+
+Possible explanations continue to include incorrect length information, incorrect termination information, protocol interpretation differences or other unverified conditions.
+
+No direct causal relationship between these incomplete aggregates and the original skb_trim warnings has been conclusively established.
 
 ## 8. Relationship between 1748 and 1744 bytes
 
@@ -768,6 +905,12 @@ This remains an open investigation item.
 | Current MSDU may remain unreleased on failure | Ownership analysis | Potential defect identified |
 | Descriptor traversal lacks selected explicit checks | Source inspection | Validation gap identified |
 | Internal firmware root cause | Insufficient evidence | Unresolved |
+| Incomplete aggregate differences of 3796 and 5844 bytes | v0.2.5 endurance test | Observed |
+| All observed accounted lengths follow 1748 + n * 2048 | Runtime measurements and source analysis | Confirmed numerical relationship |
+| Incomplete reconstruction involving continuation buffers | Runtime measurements and buffer geometry | Strongly supported interpretation |
+| Twelve incomplete aggregates rejected during v0.2.5 endurance testing | Corresponding kernel log events | Observed |
+| Correctness of all socket buffer invariants during incomplete reconstruction | Insufficient direct instrumentation | Unconfirmed |
+| Internal firmware mechanism producing incomplete aggregates | Insufficient evidence | Unresolved |
 
 ## 19. Further investigation
 
@@ -797,9 +940,27 @@ It identified a relevant driver-side mechanism associated with the observed skb_
 
 The experimental modifications address those mechanisms through defensive linearization, validity tracking, fragment accounting, ownership cleanup, descriptor validation and recovery handling.
 
+The v0.2.5 endurance test provided additional runtime evidence consistent with incomplete multi-buffer reconstruction.
+
+The observed accounted lengths of 1748, 3796 and 5844 bytes follow the established RX buffer geometry:
+
+```text id="ckwm26"
+Accounted length = 1748 + n * 2048
+```
+
+All twelve reported incomplete aggregates were followed by controlled rejection events.
+
+The one-hour capture completed without recurrence of the targeted skb_trim warning, recorded firmware crashes or unexpected recovery events.
+
+These results strengthen the experimental justification for accurate fragment accounting and controlled aggregate rejection.
+
+Version v0.2.5 is retained as the current experimental reference version.
+
 The available evidence supports continued development and independent technical review.
 
 It does not establish complete correctness of the patch set, production readiness or a definitive internal Qualcomm firmware root cause.
+
+Direct instrumentation of socket buffer invariants, dedicated malformed-input testing and broader compatibility validation remain necessary.
 
 ## 21. Related documentation
 
