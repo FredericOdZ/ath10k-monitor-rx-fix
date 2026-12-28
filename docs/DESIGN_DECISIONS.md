@@ -213,6 +213,28 @@ The potential effect on PPDU state requires further investigation.
 
 Controlled rejection does not establish that every malformed aggregate can be identified.
 
+### Updated experimental evidence — v0.2.5
+
+The one-hour v0.2.5 endurance test provided additional runtime evidence supporting the combined RX-002 and RX-003 mechanisms.
+
+During this test:
+
+- 469,281 packets were captured.
+- Twelve incomplete aggregate warnings were recorded.
+- Twelve corresponding controlled rejection events were recorded.
+- No skb_trim warning was recorded.
+- No unexpected recovery event was recorded.
+- No firmware crash was recorded.
+- The capture completed normally.
+
+The observations support the effectiveness of the invalidity marking and controlled rejection mechanisms under the tested conditions.
+
+They do not establish complete coverage of all malformed receive objects.
+
+The consequences of rejecting an aggregate before PPDU processing remain subject to further investigation.
+
+**Validation status:** Runtime evidence obtained; comprehensive error-path validation pending.
+
 ## RX-004 — Actual fragment length accounting
 
 **Introduced:** v0.2.2a.
@@ -263,6 +285,58 @@ The implementation has not undergone exhaustive malformed-fragment testing.
 Memory accounting through truesize remains a separate concern.
 
 See MEM-001.
+
+### Updated experimental justification — v0.2.5
+
+Earlier runtime observations primarily involved incomplete receive aggregates with an accounted length of 1748 bytes.
+
+The v0.2.5 endurance test identified additional accounted lengths consistent with incomplete reconstruction involving continuation buffers.
+
+| Accounted length | Inferred continuation buffers | Observed occurrences |
+|---:|---:|---:|
+| 1748 bytes | 0 | 8 |
+| 3796 bytes | 1 | 3 |
+| 5844 bytes | 2 | 1 |
+
+All observed values follow the established RX buffer geometry:
+
+```text
+Accounted length = 1748 + n * 2048
+```
+
+This provides additional runtime evidence consistent with incomplete reconstruction occurring after one or more continuation buffers have been processed.
+
+The observations strengthen the rationale for accounting for actual attached fragment lengths rather than the complete announced continuation length.
+
+### Required logical length invariant
+
+For the targeted reconstruction path, the parent socket buffer must describe the data currently represented by its linear portion and attached fragments.
+
+Conceptually:
+
+```text
+parent.len = linear_payload_length + sum(attached_fragment_lengths)
+
+parent.data_len = sum(attached_fragment_lengths)
+```
+
+These relationships must remain valid during intermediate reconstruction stages, including incomplete reconstruction and error-path cleanup.
+
+The announced aggregate length must not be treated as already attached data.
+
+### Scope of experimental evidence
+
+The v0.2.5 endurance test supports the relevance of this design decision.
+
+However, no direct instrumentation of intermediate socket buffer metadata was performed.
+
+The recorded warnings do not independently verify every value of len, data_len or truesize.
+
+The test also does not isolate RX-004 from the other modifications included in the consolidated patch set.
+
+**Validation status:** Source-supported design, successful compilation and additional runtime evidence consistent with incomplete multi-buffer reconstruction.
+
+Direct invariant verification and dedicated fault-injection testing remain pending.
 
 ## RX-005 — Reconstruction failure cleanup
 
@@ -486,6 +560,26 @@ This decision is not a claim that the current memory accounting is universally c
 
 Future modifications should be supported by explicit ownership analysis and memory-accounting validation.
 
+### Updated resource observations
+
+During the one-hour v0.2.5 endurance test, the following system-wide resource measurements were recorded:
+
+| Metric | Result |
+|---|---:|
+| Mean free memory | 3152.7 MiB |
+| Minimum free memory | 3147.2 MiB |
+| Mean non-idle CPU usage | 0.33% |
+| Maximum non-idle CPU usage | 6.00% |
+| Measurement samples | 719 |
+
+No memory exhaustion was observed during the reported test.
+
+These measurements do not establish the absence of memory leaks or the correctness of socket buffer memory accounting.
+
+The decision not to introduce an additional truesize modification remains unchanged.
+
+Dedicated memory-accounting instrumentation is required before considering further modifications in this area.
+
 ## TEST-001 — Reproducible passive validation
 
 **Introduced:** v0.2.5.
@@ -529,6 +623,45 @@ Cleanup cannot be guaranteed following a kernel crash or an uncatchable process 
 Radio traffic conditions are uncontrolled.
 
 Packet counts must not be interpreted as comparative throughput benchmarks.
+
+### Validation results
+
+The automated validation harness successfully completed three v0.2.5 capture tests.
+
+| Test | Duration | Captured packets | Automatic interface shutdown |
+|---|---:|---:|---|
+| Smoke test | 30 s | 2,486 | Successful |
+| Short-duration test | 300 s | 62,727 | Successful |
+| Endurance test | 3600 s | 469,281 | Successful |
+| Total | 3930 s | 534,494 | 3/3 successful |
+
+The harness successfully recorded capture statistics, interface counters, resource measurements and relevant kernel messages.
+
+The endurance test also demonstrated the successful reporting of twelve incomplete aggregate warnings and corresponding rejection events.
+
+### Observability limitation
+
+The absence of periodic progress information initially raised concern that the endurance capture might have stalled.
+
+Independent inspection confirmed that the capture had completed normally.
+
+This identified an observability limitation in the harness rather than a driver failure.
+
+### Planned improvements
+
+Future harness revisions should consider:
+
+- Periodic capture progress reporting.
+- Elapsed and remaining test duration.
+- Receive packet counter progression.
+- Periodic anomaly counters.
+- Independent verification of loaded module identity.
+- Improved kernel log boundary handling.
+- Automated integrity checks for archived reports.
+
+These improvements must remain separate from driver behavior modifications.
+
+**Validation status:** Operationally demonstrated through three completed capture tests.
 
 ## 4. Relationships between modifications
 
@@ -631,3 +764,41 @@ Additional work is required in:
 ---
 
 Part of the ATH10K Monitor RX Fix experimental patch set.
+
+## Consolidated design decision validation status
+
+Experimental reference version: v0.2.5.
+
+| Decision | Subject | Current validation status |
+|---|---|---|
+| FW-001 | Historical RAW-capable firmware selection | Runtime demonstrated |
+| RX-001 | Defensive RX buffer linearization | Targeted warning absent during reported patched-driver tests |
+| RX-002 | Internal receive validity marker | Runtime evidence obtained |
+| RX-003 | Controlled aggregate rejection | Runtime evidence obtained |
+| RX-004 | Actual fragment length accounting | Source review, compilation and supporting runtime evidence |
+| RX-005 | Error-path ownership cleanup | Source review and compilation |
+| RX-006 | Descriptor boundary validation | Source review and compilation |
+| RX-007 | HTT header validation | Source review, compilation and ordinary runtime operation |
+| RX-008 | Unexpected continuation fragment handling | Source review and compilation |
+| RX-009 | Recovery on targeted malformed indications | Source review and compilation |
+| MEM-001 | Preservation of existing truesize behavior | Documented design decision; accounting correctness unverified |
+| TEST-001 | Automated validation harness | Operationally demonstrated |
+
+### Interpretation
+
+The validation status of a design decision must distinguish between:
+
+1. Successful compilation.
+2. Source-supported correctness arguments.
+3. Ordinary runtime operation.
+4. Observed execution of the intended defensive behavior.
+5. Direct verification of internal invariants.
+6. Dedicated error-path and fault-injection testing.
+
+The absence of an observed failure must not be interpreted as proof that the corresponding defensive branch was exercised.
+
+The current experimental results support continued development and independent technical review.
+
+They do not establish complete driver correctness or production readiness.
+
+Version v0.2.5 remains the experimental reference version.
