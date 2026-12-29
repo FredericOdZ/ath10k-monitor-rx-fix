@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.0 - RX health observability (experimental)
+
+- Add 24 per-device atomic diagnostic counters and schema version 1.
+- Expose read-only statistics through generic debugfs independently of ath10k and cfg80211 debugfs options.
+- Preserve the existing RX correction logic; rebuild all related modules because the internal ABI changes.
+- Five-minute nominal capture: 6,658 packets, 9,295 processed MSDUs, 61 concurrent telemetry samples.
+- PCI detach/reattach test: old diagnostic path removed, old file descriptor read rejected with EIO, counters recreated and reset.
+- Post-reattach 30-second capture: 910 packets, zero reported capture drops and TX packets.
+- Incremental source patch reconstructed and reversed exactly against the archived v0.2.7 source reference.
+- Malformed-input, fragmentation and recovery branches remain unexercised in these nominal v0.3.0 tests.
+- No firmware modification, persistent installation, or independent v0.3.0 compilation claim.
+
 ## v0.2.8 - Source distribution preparation
 
 - Cumulative source patch against Debian Linux 6.12.122.

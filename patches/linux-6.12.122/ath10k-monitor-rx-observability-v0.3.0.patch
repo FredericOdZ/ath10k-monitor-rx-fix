@@ -1,0 +1,525 @@
+--- a/drivers/net/wireless/ath/ath10k/core.h
++++ b/drivers/net/wireless/ath/ath10k/core.h
+@@ -1016,8 +1016,12 @@
+ 	bool hl_msdu_ids;
+ };
+ 
++#include "monitor_rx_stats.h"
++
+ struct ath10k {
+ 	struct ath_common ath_common;
++	/* ATH10K MONITOR RX FIX - OBS-001: per-device counters. */
++	struct ath10k_monitor_rx_stats monitor_rx_stats;
+ 	struct ieee80211_hw *hw;
+ 	struct ieee80211_ops *ops;
+ 	struct device *dev;
+--- a/drivers/net/wireless/ath/ath10k/core.c
++++ b/drivers/net/wireless/ath/ath10k/core.c
+@@ -3547,6 +3547,9 @@
+ 		goto err_thermal_unregister;
+ 	}
+ 
++	/* ATH10K MONITOR RX FIX - OBS-010 */
++	ath10k_monitor_rx_stats_register(ar);
++
+ 	set_bit(ATH10K_FLAG_CORE_REGISTERED, &ar->dev_flags);
+ 	return;
+ 
+@@ -3584,6 +3587,9 @@
+ {
+ 	cancel_work_sync(&ar->register_work);
+ 
++	/* ATH10K MONITOR RX FIX - OBS-011 */
++	ath10k_monitor_rx_stats_unregister(ar);
++
+ 	if (!test_bit(ATH10K_FLAG_CORE_REGISTERED, &ar->dev_flags))
+ 		return;
+ 
+@@ -3622,6 +3628,9 @@
+ 	ar = ath10k_mac_create(priv_size);
+ 	if (!ar)
+ 		return NULL;
++
++	/* ATH10K MONITOR RX FIX - OBS-002 */
++	ath10k_monitor_rx_stats_init(&ar->monitor_rx_stats);
+ 
+ 	ar->ath_common.priv = ar;
+ 	ar->ath_common.hw = ar->hw;
+--- a/drivers/net/wireless/ath/ath10k/htt_rx.c
++++ b/drivers/net/wireless/ath/ath10k/htt_rx.c
+@@ -519,6 +519,10 @@
+ 	struct htt_rx_in_ord_msdu_desc *ind_desc = *msdu_desc;
+ 	struct htt_rx_desc *rxd;
+ 	int amsdu_len = __le16_to_cpu(ind_desc->msdu_len);
++	unsigned int continuations = 0;
++
++	/* ATH10K MONITOR RX FIX - OBS-004 */
++	atomic64_inc(&ar->monitor_rx_stats.rx_msdus);
+ 
+ 	rxd = HTT_RX_BUF_TO_RX_DESC(hw, msdu->data);
+ 	trace_ath10k_htt_rx_desc(ar, rxd, hw->rx_desc_ops->rx_desc_size);
+@@ -541,6 +545,9 @@
+ 			 * descriptor traversal and aggregate extraction.
+ 			 */
+ 			ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
++			ath10k_monitor_rx_record_incomplete(
++				&ar->monitor_rx_stats,
++				amsdu_len, continuations);
+ 			ath10k_warn(ar, "invalid amsdu len %u, left %d",
+ 				    __le16_to_cpu(ind_desc->msdu_len),
+ 				    amsdu_len);
+@@ -557,12 +564,15 @@
+ 	 * The bound is derived from the received HTT
+ 	 * message length, not solely from msdu_count.
+ 	 */
+-	if (ind_desc + 1 >= desc_end)
++	if (ind_desc + 1 >= desc_end) {
++		atomic64_inc(&ar->monitor_rx_stats.rx_descriptor_bounds);
+ 		return -EINVAL;
++	}
+ 	ind_desc++;
+ 	paddr = __le32_to_cpu(ind_desc->msdu_paddr);
+ 	frag_buf = ath10k_htt_rx_pop_paddr(htt, paddr);
+ 	if (!frag_buf) {
++		atomic64_inc(&ar->monitor_rx_stats.rx_buffer_pop_failures);
+ 		ath10k_warn(ar, "failed to pop frag-1 paddr: 0x%x", paddr);
+ 		return -ENOENT;
+ 	}
+@@ -576,8 +586,12 @@
+ 	 * Mark the aggregate invalid while consuming the
+ 	 * descriptor through the existing ownership path.
+ 	 */
+-	if (!amsdu_len)
++	continuations++;
++	atomic64_inc(&ar->monitor_rx_stats.rx_continuation_buffers);
++	if (!amsdu_len) {
++		atomic64_inc(&ar->monitor_rx_stats.rx_excess_fragments);
+ 		ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
++	}
+ 	skb_put(frag_buf, min(amsdu_len, HTT_RX_BUF_SIZE));
+ 	/*
+ 	 * ATH10K MONITOR RX FIX - RX-004
+@@ -608,12 +622,15 @@
+ 		 * The bound is derived from the received HTT
+ 		 * message length, not solely from msdu_count.
+ 		 */
+-		if (ind_desc + 1 >= desc_end)
++		if (ind_desc + 1 >= desc_end) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_descriptor_bounds);
+ 			return -EINVAL;
++		}
+ 		ind_desc++;
+ 		paddr = __le32_to_cpu(ind_desc->msdu_paddr);
+ 		frag_buf = ath10k_htt_rx_pop_paddr(htt, paddr);
+ 		if (!frag_buf) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_buffer_pop_failures);
+ 			ath10k_warn(ar, "failed to pop frag-n paddr: 0x%x",
+ 				    paddr);
+ 			prev_frag_buf->next = NULL;
+@@ -629,8 +646,12 @@
+ 		 * Mark the aggregate invalid while consuming the
+ 		 * descriptor through the existing ownership path.
+ 		 */
+-		if (!amsdu_len)
++		continuations++;
++		atomic64_inc(&ar->monitor_rx_stats.rx_continuation_buffers);
++		if (!amsdu_len) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_excess_fragments);
+ 			ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
++		}
+ 		skb_put(frag_buf, min(amsdu_len, HTT_RX_BUF_SIZE));
+ 		last_frag = ind_desc->reserved;
+ 		amsdu_len -= frag_buf->len;
+@@ -662,6 +683,9 @@
+ 	 */
+ 	if (amsdu_len) {
+ 		ATH10K_SKB_RXCB(msdu)->rx_invalid = true;
++		ath10k_monitor_rx_record_incomplete(
++			&ar->monitor_rx_stats,
++			amsdu_len, continuations);
+ 		ath10k_warn(ar, "invalid amsdu len %u, left %d",
+ 			    __le16_to_cpu(ind_desc->msdu_len), amsdu_len);
+ 	}
+@@ -782,6 +806,7 @@
+ 		 * the cursor beyond the logical MSDU count.
+ 		 */
+ 		if (msdu_desc >= desc_end) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_descriptor_bounds);
+ 			__skb_queue_purge(list);
+ 			return -EINVAL;
+ 		}
+@@ -790,6 +815,7 @@
+ 
+ 		msdu = ath10k_htt_rx_pop_paddr(htt, paddr);
+ 		if (!msdu) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_buffer_pop_failures);
+ 			__skb_queue_purge(list);
+ 			return -ENOENT;
+ 		}
+@@ -2222,12 +2248,18 @@
+ 		 * correct fragment accounting or length validation.
+ 		 * The guard is not restricted to monitor mode.
+ 		 */
+-		if (skb_is_nonlinear(msdu) && skb_linearize(msdu)) {
+-			temp = msdu->prev;
+-			__skb_unlink(msdu, amsdu);
+-			dev_kfree_skb_any(msdu);
+-			msdu = temp;
+-			continue;
++		/* ATH10K MONITOR RX FIX - OBS-006 */
++		if (skb_is_nonlinear(msdu)) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_linearize_attempts);
++			if (skb_linearize(msdu)) {
++				atomic64_inc(&ar->monitor_rx_stats.rx_linearize_failures);
++				temp = msdu->prev;
++				__skb_unlink(msdu, amsdu);
++				dev_kfree_skb_any(msdu);
++				msdu = temp;
++				continue;
++			}
++			atomic64_inc(&ar->monitor_rx_stats.rx_linearize_successes);
+ 		}
+ 
+ 		ath10k_htt_rx_h_undecap(ar, msdu, status, first_hdr, enctype,
+@@ -3439,6 +3471,9 @@
+ 
+ 	lockdep_assert_held(&htt->rx_ring.lock);
+ 
++	/* ATH10K MONITOR RX FIX - OBS-007 */
++	atomic64_inc(&ar->monitor_rx_stats.rx_indications);
++
+ 	if (htt->rx_confused)
+ 		return -EIO;
+ 
+@@ -3454,6 +3489,8 @@
+ 	if (skb_is_nonlinear(skb) ||
+ 	    skb_headlen(skb) < sizeof(resp->hdr) +
+ 	    sizeof(resp->rx_in_ord_ind)) {
++		atomic64_inc(&ar->monitor_rx_stats.rx_invalid_in_ord_headers);
++		atomic64_inc(&ar->monitor_rx_stats.rx_recovery_header);
+ 		ath10k_warn(ar, "monitor rx: invalid HTT RX header\n");
+ 		htt->rx_confused = true;
+ 		ath10k_core_start_recovery(ar);
+@@ -3476,6 +3513,7 @@
+ 		   vdev_id, peer_id, tid, offload, frag, msdu_count);
+ 
+ 	if (skb->len < msdu_count * sizeof(*resp->rx_in_ord_ind.msdu_descs32)) {
++		atomic64_inc(&ar->monitor_rx_stats.rx_short_descriptor_lists);
+ 		ath10k_warn(ar, "dropping invalid in order rx indication\n");
+ 		/*
+ 		 * ATH10K MONITOR RX FIX - RX-009
+@@ -3488,6 +3526,7 @@
+ 		 * The existing 64-bit behavior is preserved here.
+ 		 */
+ 		if (!ar->hw_params.target_64bit) {
++			atomic64_inc(&ar->monitor_rx_stats.rx_recovery_descriptor);
+ 			htt->rx_confused = true;
+ 			ath10k_core_start_recovery(ar);
+ 			return -EIO;
+@@ -3508,6 +3547,7 @@
+ 						skb->len / sizeof(*resp->rx_in_ord_ind.msdu_descs32));
+ 
+ 	if (ret < 0) {
++		atomic64_inc(&ar->monitor_rx_stats.rx_recovery_processing);
+ 		ath10k_warn(ar, "failed to pop paddr list: %d\n", ret);
+ 		htt->rx_confused = true;
+ 		ath10k_core_start_recovery(ar);
+@@ -3525,6 +3565,7 @@
+ 		ret = ath10k_htt_rx_extract_amsdu(&ar->hw_params, &list, &amsdu);
+ 		switch (ret) {
+ 		case 0:
++			atomic64_inc(&ar->monitor_rx_stats.rx_aggregates);
+ 			/*
+ 			 * ATH10K MONITOR RX FIX - RX-003
+ 			 *
+@@ -3538,6 +3579,8 @@
+ 			if (!offload && ar->monitor_arvif &&
+ 			    !ar->hw_params.target_64bit &&
+ 			    ath10k_monitor_rx_invalid(&amsdu)) {
++				atomic64_inc(&ar->monitor_rx_stats.rx_invalid_drops);
++				atomic64_add(skb_queue_len(&amsdu), &ar->monitor_rx_stats.rx_invalid_dropped_msdus);
+ 				ath10k_warn(ar, "monitor rx: dropping incomplete amsdu\n");
+ 				__skb_queue_purge(&amsdu);
+ 				break;
+@@ -3558,6 +3601,7 @@
+ 			fallthrough;
+ 		default:
+ 			/* Should not happen. */
++			atomic64_inc(&ar->monitor_rx_stats.rx_recovery_processing);
+ 			ath10k_warn(ar, "failed to extract amsdu: %d\n", ret);
+ 			htt->rx_confused = true;
+ 			__skb_queue_purge(&list);
+@@ -4303,8 +4347,11 @@
+ 	 * This guard applies to the generic HTT dispatcher,
+ 	 * not only to monitor-mode RX indications.
+ 	 */
+-	if (skb_headlen(skb) < sizeof(resp->hdr))
++	if (skb_headlen(skb) < sizeof(resp->hdr)) {
++		/* ATH10K MONITOR RX FIX - OBS-008 */
++		atomic64_inc(&ar->monitor_rx_stats.rx_invalid_generic_headers);
+ 		return true;
++	}
+ 
+ 	/* confirm alignment */
+ 	if (!IS_ALIGNED((unsigned long)skb->data, 4))
+--- a/drivers/net/wireless/ath/ath10k/Makefile
++++ b/drivers/net/wireless/ath/ath10k/Makefile
+@@ -43,3 +43,6 @@
+ 
+ # for tracing framework to find trace.h
+ CFLAGS_trace.o := -I$(src)
++
++# ATH10K MONITOR RX FIX - OBS-009
++ath10k_core-y += monitor_rx_stats.o
+--- /dev/null
++++ b/drivers/net/wireless/ath/ath10k/monitor_rx_stats.h
+@@ -0,0 +1,112 @@
++// SPDX-License-Identifier: ISC
++#ifndef ATH10K_MONITOR_RX_STATS_H
++#define ATH10K_MONITOR_RX_STATS_H
++
++#include <linux/atomic.h>
++
++struct ath10k;
++struct dentry;
++
++/*
++ * ATH10K MONITOR RX FIX - OBS-001
++ *
++ * Per-device diagnostic counters for experimental RX observation.
++ *
++ * Counters are cumulative over the lifetime of the ath10k device.
++ * Readers must use snapshot differences for individual test sessions.
++ *
++ * These counters describe driver processing events, not necessarily
++ * individual over-the-air frames.
++ *
++ * No packet payloads or network identifiers are retained.
++ */
++
++#define ATH10K_MONITOR_RX_COUNTERS(X) \
++    X(rx_indications) \
++    X(rx_aggregates) \
++    X(rx_msdus) \
++    X(rx_continuation_buffers) \
++    X(rx_incomplete) \
++    X(rx_missing_bytes) \
++    X(rx_incomplete_initial_only) \
++    X(rx_incomplete_one_continuation) \
++    X(rx_incomplete_two_continuations) \
++    X(rx_incomplete_more_continuations) \
++    X(rx_excess_fragments) \
++    X(rx_invalid_generic_headers) \
++    X(rx_invalid_in_ord_headers) \
++    X(rx_short_descriptor_lists) \
++    X(rx_descriptor_bounds) \
++    X(rx_buffer_pop_failures) \
++    X(rx_linearize_attempts) \
++    X(rx_linearize_successes) \
++    X(rx_linearize_failures) \
++    X(rx_invalid_drops) \
++    X(rx_invalid_dropped_msdus) \
++    X(rx_recovery_header) \
++    X(rx_recovery_descriptor) \
++    X(rx_recovery_processing)
++
++struct ath10k_monitor_rx_stats {
++	struct dentry *debugfs_dir;
++
++#define ATH10K_RX_COUNTER(name) atomic64_t name;
++    ATH10K_MONITOR_RX_COUNTERS(ATH10K_RX_COUNTER)
++#undef ATH10K_RX_COUNTER
++};
++
++/*
++ * ATH10K MONITOR RX FIX - OBS-002
++ *
++ * Initialize counters explicitly before the device becomes active.
++ * Initialization must not race with RX processing or readers.
++ */
++static inline void
++ath10k_monitor_rx_stats_init(struct ath10k_monitor_rx_stats *stats)
++{
++	stats->debugfs_dir = NULL;
++
++#define ATH10K_RX_COUNTER(name) atomic64_set(&stats->name, 0);
++    ATH10K_MONITOR_RX_COUNTERS(ATH10K_RX_COUNTER)
++#undef ATH10K_RX_COUNTER
++}
++
++
++/*
++ * ATH10K MONITOR RX FIX - OBS-003
++ *
++ * Count incomplete monitor-mode MSDU reconstructions.
++ * Missing bytes are the remaining announced payload length,
++ * not a measurement of over-the-air packet loss.
++ *
++ * Continuation depth counts successfully retrieved buffers.
++ */
++static inline void
++ath10k_monitor_rx_record_incomplete(
++    struct ath10k_monitor_rx_stats *stats,
++    unsigned int missing,
++    unsigned int continuations)
++{
++    atomic64_inc(&stats->rx_incomplete);
++    atomic64_add(missing, &stats->rx_missing_bytes);
++
++    switch (continuations) {
++    case 0:
++        atomic64_inc(&stats->rx_incomplete_initial_only);
++        break;
++    case 1:
++        atomic64_inc(&stats->rx_incomplete_one_continuation);
++        break;
++    case 2:
++        atomic64_inc(&stats->rx_incomplete_two_continuations);
++        break;
++    default:
++        atomic64_inc(&stats->rx_incomplete_more_continuations);
++        break;
++    }
++}
++
++void ath10k_monitor_rx_stats_register(struct ath10k *ar);
++void ath10k_monitor_rx_stats_unregister(struct ath10k *ar);
++
++#endif /* ATH10K_MONITOR_RX_STATS_H */
+--- /dev/null
++++ b/drivers/net/wireless/ath/ath10k/monitor_rx_stats.c
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: ISC
++/*
++ * Copyright (c) 2026 ath10k-monitor-rx-fix contributors
++ *
++ * ATH10K MONITOR RX FIX - OBS-009
++ *
++ * Read-only per-device RX diagnostic counters.
++ *
++ * This interface is independent of CONFIG_ATH10K_DEBUGFS
++ * and CONFIG_CFG80211_DEBUGFS.
++ * Failure to expose diagnostics must not prevent device operation.
++ *
++ * Individual counter reads are atomic. A complete report is not
++ * a transactional snapshot while RX processing is active.
++ *
++ * No packet contents or network identifiers are exposed.
++ */
++
++#include <linux/module.h>
++#include <linux/debugfs.h>
++#include <linux/err.h>
++#include <linux/seq_file.h>
++#include <linux/slab.h>
++#include <linux/device.h>
++
++#include "core.h"
++#include "monitor_rx_stats.h"
++
++#if IS_ENABLED(CONFIG_DEBUG_FS)
++
++static int ath10k_monitor_rx_stats_show(struct seq_file *m, void *unused)
++{
++	struct ath10k *ar = m->private;
++	struct ath10k_monitor_rx_stats *stats = &ar->monitor_rx_stats;
++
++	seq_printf(m, "schema_version %u\n", 1U);
++
++#define ATH10K_RX_COUNTER(name) \
++	seq_printf(m, #name " %lld\n", \
++			   (long long)atomic64_read(&stats->name));
++
++	ATH10K_MONITOR_RX_COUNTERS(ATH10K_RX_COUNTER)
++
++#undef ATH10K_RX_COUNTER
++
++	return 0;
++}
++
++static int ath10k_monitor_rx_stats_open(struct inode *inode,
++										struct file *file)
++{
++	return single_open(file, ath10k_monitor_rx_stats_show,
++					   inode->i_private);
++}
++
++/*
++ * Use the protected debugfs file interface.
++ * The release callback only releases seq_file resources.
++ */
++static const struct file_operations ath10k_monitor_rx_stats_fops = {
++	.owner = THIS_MODULE,
++	.open = ath10k_monitor_rx_stats_open,
++	.read = seq_read,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++void ath10k_monitor_rx_stats_register(struct ath10k *ar)
++{
++	struct ath10k_monitor_rx_stats *stats = &ar->monitor_rx_stats;
++	char *name;
++	struct dentry *dir;
++	struct dentry *file;
++
++	if (stats->debugfs_dir)
++		return;
++
++	/* ATH10K MONITOR RX FIX - OBS-012
++	 * Use a device-specific root directory without relying
++	 * on CONFIG_CFG80211_DEBUGFS or its directory lifetime.
++	 */
++	name = kasprintf(GFP_KERNEL, "ath10k_monitor_rx-%s-%s",
++			 dev_bus_name(ar->dev), dev_name(ar->dev));
++	if (!name)
++		return;
++
++	dir = debugfs_create_dir(name, NULL);
++	kfree(name);
++	if (IS_ERR_OR_NULL(dir))
++		return;
++
++	file = debugfs_create_file("stats", 0400, dir, ar,
++							   &ath10k_monitor_rx_stats_fops);
++
++	if (IS_ERR_OR_NULL(file)) {
++		debugfs_remove(dir);
++		return;
++	}
++
++	stats->debugfs_dir = dir;
++}
++
++/*
++ * ATH10K MONITOR RX FIX - OBS-011
++ *
++ * Remove the diagnostic interface before unregistering mac80211.
++ * Protected debugfs operations must finish before removal returns.
++ *
++ * An already opened file must not access released device memory
++ * after removal. Its release callback only frees seq_file state.
++ */
++void ath10k_monitor_rx_stats_unregister(struct ath10k *ar)
++{
++	struct ath10k_monitor_rx_stats *stats = &ar->monitor_rx_stats;
++
++	debugfs_remove(stats->debugfs_dir);
++	stats->debugfs_dir = NULL;
++}
++
++#else
++
++/*
++ * Keep diagnostic instrumentation buildable when debugfs
++ * support is disabled.
++ */
++void ath10k_monitor_rx_stats_register(struct ath10k *ar)
++{
++}
++
++void ath10k_monitor_rx_stats_unregister(struct ath10k *ar)
++{
++}
++
++#endif

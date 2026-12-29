@@ -2,9 +2,15 @@
 
 Experimental Linux ath10k driver patches for raw monitor-mode reception and RX robustness on Qualcomm Atheros QCA6174 hardware.
 
-**Status: Experimental — v0.2.8 source distribution; v0.2.7 short runtime regression and v0.2.5 one-hour endurance evidence.**
+**Status: Experimental — v0.3.0 RX health observability candidate; nominal runtime and PCI lifecycle validation completed.**
 
 Start with the [cumulative source patch](patches/linux-6.12.122/ath10k-monitor-rx-fix.patch), [build and temporary loading instructions](docs/BUILD_AND_INSTALL.md), [rollback procedure](docs/ROLLBACK.md), and [known limitations](docs/KNOWN_LIMITATIONS.md).
+
+## v0.3.0 — RX health observability
+
+The [v0.3.0 incremental patch](patches/linux-6.12.122/ath10k-monitor-rx-observability-v0.3.0.patch) builds on the unchanged v0.2.8 cumulative patch. It adds 24 per-device diagnostic counters and a read-only debugfs interface. See [counter semantics and build instructions](docs/RX_HEALTH_MONITORING.md) and [nominal validation results](tests/V0.3.0_VALIDATION.md).
+
+The new instrumentation changes the internal module ABI; rebuild all ath10k modules together. It does not intentionally change RX correction logic. Malformed-input and recovery paths were not exercised in the v0.3.0 nominal tests. No production-readiness or lossless-reception claim is made.
 
 ## Overview
 
@@ -120,7 +126,7 @@ The patches are primarily intended to improve robustness of the tested 32-bit HT
 
 ## Validation results
 
-All captures listed below were performed at 5500 MHz using HT20 monitor-mode reception.
+The historical v0.1–v0.2.7 captures listed below were performed at 5500 MHz using HT20 monitor-mode reception. Separate v0.3.0 results are linked above.
 
 | Version | Duration | Captured packets | Kernel capture drops | skb_trim warnings |
 |---|---:|---:|---:|---:|
@@ -135,7 +141,7 @@ All captures listed below were performed at 5500 MHz using HT20 monitor-mode rec
 | v0.2.7 | 5 min | 22,416 | 0 | 0 |
 | v0.2.7 (public harness smoke test) | 30 sec | 2,090 | 0 | 0 |
 
-During the one-hour v0.2.1 test, three incomplete aggregates were detected and rejected through the newly introduced validation path.
+The older v0.2.1 logs show incomplete aggregates and corresponding controlled-discard diagnostics. Because the interface was not always stopped at the capture boundary, historical journal totals are not asserted as exact one-hour counts.
 
 The five-minute v0.2.5 test reported no monitored kernel anomalies, driver recovery events or firmware crashes.
 
